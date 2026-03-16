@@ -16,11 +16,14 @@ RUN pip install --no-cache-dir uv
 
 COPY backend/pyproject.toml ./pyproject.toml
 
-RUN uv pip install --system fastapi "uvicorn[standard]" sqlalchemy
+RUN uv pip install --system fastapi "uvicorn[standard]" sqlalchemy httpx
 
 COPY backend/app ./app
 COPY --from=frontend-builder /frontend/out ./app/static/frontend
 
 EXPOSE 8000
+
+ARG OPENROUTER_API_KEY=""
+ENV OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

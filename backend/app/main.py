@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
+from .ai import router as ai_router
 from .auth import router as auth_router
 from .board import router as board_router
 from .database import create_tables, engine
@@ -35,6 +36,7 @@ app.add_middleware(
     allow_credentials=True,
 )
 
+app.include_router(ai_router)
 app.include_router(auth_router)
 app.include_router(board_router)
 

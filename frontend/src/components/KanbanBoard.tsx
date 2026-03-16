@@ -16,6 +16,7 @@ import {
 } from "@dnd-kit/core";
 import { KanbanColumn } from "@/components/KanbanColumn";
 import { KanbanCardPreview } from "@/components/KanbanCardPreview";
+import { AiSidebar } from "@/components/AiSidebar";
 import { moveCard, type BoardData } from "@/lib/kanban";
 
 // API response types
@@ -65,6 +66,7 @@ export const KanbanBoard = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
+  const [convId, setConvId] = useState<string | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -185,6 +187,31 @@ export const KanbanBoard = () => {
     }));
   };
 
+  const handleAiMessage = async (message: string) => {
+    try {
+      const r = await fetch("/api/ai-chat", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message, conversation_id: convId }),
+      });
+      if (r.status === 401) {
+        router.push("/login");
+        return { answer: "", error: "Session expired. Redirecting to login…" };
+      }
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        return { answer: "", error: body.detail ?? "AI request failed. Please try again." };
+      }
+      const data = await r.json();
+      if (data.conversation_id) setConvId(data.conversation_id);
+      if (data.board) setBoard(boardFromApi(data.board as ApiBoardResponse));
+      return { answer: data.answer as string };
+    } catch {
+      return { answer: "", error: "Could not reach AI. Please try again." };
+    }
+  };
+
   const handleLogout = async () => {
     await fetch("/api/logout", { method: "POST", credentials: "include" });
     router.push("/login");
@@ -288,6 +315,8 @@ export const KanbanBoard = () => {
           </DragOverlay>
         </DndContext>
       </main>
+
+      <AiSidebar onSend={handleAiMessage} />
     </div>
   );
 };
