@@ -8,6 +8,7 @@ dependencies = [
   "uvicorn[standard]",
   "sqlalchemy",
   "httpx",
+  "bcrypt",
 ]
 
 [dependency-groups]

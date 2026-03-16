@@ -9,9 +9,11 @@ from sqlalchemy.pool import StaticPool
 
 from backend.app import auth
 from backend.app.ai import _conversations
+from backend.app.auth import hash_password
 from backend.app.database import Base, get_db
 from backend.app.main import app
 from backend.app.models import User
+from backend.app.ratelimit import ai_chat_limiter, login_limiter
 
 
 @pytest.fixture()
@@ -26,7 +28,8 @@ def client(monkeypatch):
     Base.metadata.create_all(test_engine)
 
     with Session(test_engine) as db:
-        db.add(User(username="user", password="password"))
+        db.add(User(username="user", password=hash_password("password")))
+        db.add(User(username="other", password=hash_password("otherpass")))
         db.commit()
 
     def override_db():
@@ -36,6 +39,8 @@ def client(monkeypatch):
     app.dependency_overrides[get_db] = override_db
     auth._sessions.clear()
     _conversations.clear()
+    login_limiter.clear()
+    ai_chat_limiter.clear()
 
     c = TestClient(app, raise_server_exceptions=True)
     c.post("/api/login", json={"username": "user", "password": "password"})
@@ -44,6 +49,8 @@ def client(monkeypatch):
     app.dependency_overrides.clear()
     auth._sessions.clear()
     _conversations.clear()
+    login_limiter.clear()
+    ai_chat_limiter.clear()
 
 
 def _mock_ai(answer: str = "ok", board_updates: list | None = None):
@@ -103,7 +110,7 @@ def test_ai_chat_persists_conversation(client):
     assert r2.json()["conversation_id"] == conv_id
 
     # History should have 2 turns (4 messages: user+assistant × 2)
-    assert len(_conversations[conv_id]) == 4
+    assert len(_conversations[conv_id]["messages"]) == 4
 
 
 # --- Board updates ---
@@ -202,5 +209,23 @@ def test_ai_chat_malformed_json_returns_raw(client):
         r = client.post("/api/ai-chat", json={"message": "Say something bad"})
 
     assert r.status_code == 200
-    assert r.json()["answer"] == raw_text
+    assert "trouble" in r.json()["answer"].lower()
     assert "board" in r.json()
+
+
+# --- Conversation ownership ---
+
+def test_ai_chat_conversation_ownership(client):
+    """A second user cannot hijack another user's conversation."""
+    with patch("backend.app.ai.httpx.AsyncClient", return_value=_mock_ai("Hi")):
+        r = client.post("/api/ai-chat", json={"message": "Hello"})
+    conv_id = r.json()["conversation_id"]
+
+    # Log in as a different user
+    client.post("/api/logout")
+    client.post("/api/login", json={"username": "other", "password": "otherpass"})
+
+    with patch("backend.app.ai.httpx.AsyncClient", return_value=_mock_ai("Hi")):
+        r2 = client.post("/api/ai-chat", json={"message": "steal it", "conversation_id": conv_id})
+
+    assert r2.status_code == 403

@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import secrets
+import time
 from typing import Annotated, Literal
 
 import httpx
@@ -14,12 +15,15 @@ from .auth import get_current_user
 from .board import _get_or_create_board, _serialize_board
 from .database import get_db
 from .models import Card, Column, User
+from .ratelimit import ai_chat_limiter
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "openai/gpt-oss-120b:free"
+
+_CONV_TTL = 2 * 3600  # 2 hours
 
 
 # ---------------------------------------------------------------------------
@@ -68,8 +72,8 @@ class ChatRequest(BaseModel):
     conversation_id: str | None = None
 
 
-# In-memory conversation store: conv_id -> list of message dicts
-_conversations: dict[str, list[dict]] = {}
+# In-memory conversation store: conv_id -> {messages, user_id, created_at}
+_conversations: dict[str, dict] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +104,7 @@ Current board:
 
 def _strip_json_fences(text: str) -> str:
     text = text.strip()
-    m = re.match(r"^```(?:json)?\s*([\s\S]*?)\s*```$", text)
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
     return m.group(1) if m else text
 
 
@@ -232,7 +236,7 @@ async def _call_openrouter(messages: list[dict]) -> str:
 # ---------------------------------------------------------------------------
 
 @router.get("/api/ai-test")
-async def ai_test():
+async def ai_test(user: User = Depends(get_current_user)):
     answer = await _call_openrouter([{"role": "user", "content": "What is 2+2?"}])
     return {"answer": answer}
 
@@ -243,12 +247,29 @@ async def ai_chat(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if not ai_chat_limiter.is_allowed(str(user.id)):
+        raise HTTPException(status_code=429, detail="Too many AI requests. Please wait a moment.")
+
     board = _get_or_create_board(user, db)
     board_json = json.dumps(_serialize_board(board), indent=2)
 
-    conv_id = body.conversation_id or secrets.token_hex(16)
-    history = _conversations.setdefault(conv_id, [])
+    # Resolve or create conversation, enforcing ownership and TTL
+    conv_id = body.conversation_id
+    entry = _conversations.get(conv_id) if conv_id else None
 
+    if entry is not None:
+        if entry["user_id"] != user.id:
+            raise HTTPException(status_code=403, detail="Conversation belongs to another user")
+        if time.time() - entry["created_at"] > _CONV_TTL:
+            del _conversations[conv_id]
+            entry = None
+
+    if entry is None:
+        conv_id = secrets.token_hex(16)
+        entry = {"messages": [], "user_id": user.id, "created_at": time.time()}
+        _conversations[conv_id] = entry
+
+    history = entry["messages"]
     system_msg = {"role": "system", "content": _build_system_prompt(board_json)}
     user_msg = {"role": "user", "content": body.message}
     messages = [system_msg] + history + [user_msg]
@@ -260,11 +281,10 @@ async def ai_chat(
         parsed = AiResponse.model_validate_json(_strip_json_fences(raw))
     except (ValidationError, ValueError) as exc:
         logger.error("AI response parse error: %s — raw: %s", exc, raw)
-        # Persist the turn anyway, return the raw text as the answer
         history.append(user_msg)
         history.append({"role": "assistant", "content": raw})
         return {
-            "answer": raw,
+            "answer": "I had trouble understanding that response. Please try again.",
             "board": _serialize_board(board),
             "conversation_id": conv_id,
         }
@@ -272,7 +292,6 @@ async def ai_chat(
     # Apply board updates
     if parsed.board_updates:
         _apply_board_updates(parsed.board_updates, board, db)
-        # Expire so _serialize_board sees fresh data
         db.expire(board)
 
     # Persist conversation turn

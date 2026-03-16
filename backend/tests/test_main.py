@@ -5,9 +5,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from backend.app import auth
+from backend.app.auth import hash_password
 from backend.app.database import Base, get_db
 from backend.app.main import app
 from backend.app.models import User
+from backend.app.ratelimit import ai_chat_limiter, login_limiter
 
 
 @pytest.fixture()
@@ -20,8 +22,8 @@ def client():
     Base.metadata.create_all(test_engine)
 
     with Session(test_engine) as db:
-        db.add(User(username="user", password="password"))
-        db.add(User(username="other", password="otherpass"))
+        db.add(User(username="user", password=hash_password("password")))
+        db.add(User(username="other", password=hash_password("otherpass")))
         db.commit()
 
     def override_db():
@@ -30,11 +32,15 @@ def client():
 
     app.dependency_overrides[get_db] = override_db
     auth._sessions.clear()
+    login_limiter.clear()
+    ai_chat_limiter.clear()
 
     yield TestClient(app, raise_server_exceptions=True)
 
     app.dependency_overrides.clear()
     auth._sessions.clear()
+    login_limiter.clear()
+    ai_chat_limiter.clear()
 
 
 def _login(client: TestClient, username: str = "user", password: str = "password"):

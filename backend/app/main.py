@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from .ai import router as ai_router
-from .auth import router as auth_router
+from .auth import hash_password, router as auth_router
 from .board import router as board_router
 from .database import create_tables, engine
 from .models import User
@@ -21,7 +21,7 @@ async def lifespan(app: FastAPI):
     create_tables()
     with Session(engine) as db:
         if not db.query(User).filter_by(username="user").first():
-            db.add(User(username="user", password="password"))
+            db.add(User(username="user", password=hash_password("password")))
             db.commit()
     yield
 
@@ -30,7 +30,7 @@ app = FastAPI(title="PM MVP Backend", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:8000", "http://127.0.0.1:8000", "http://localhost:3000"],
     allow_methods=["*"],
     allow_headers=["*"],
     allow_credentials=True,

@@ -16,7 +16,7 @@ RUN pip install --no-cache-dir uv
 
 COPY backend/pyproject.toml ./pyproject.toml
 
-RUN uv pip install --system fastapi "uvicorn[standard]" sqlalchemy httpx
+RUN uv pip install --system fastapi "uvicorn[standard]" sqlalchemy httpx bcrypt
 
 COPY backend/app ./app
 COPY --from=frontend-builder /frontend/out ./app/static/frontend

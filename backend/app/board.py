@@ -1,10 +1,15 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .auth import get_current_user
 from .database import get_db
 from .models import Board, Card, Column, User
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -90,8 +95,8 @@ def get_board(user: User = Depends(get_current_user), db: Session = Depends(get_
 
 class CardCreate(BaseModel):
     column_id: int
-    title: str
-    details: str = ""
+    title: str = Field(max_length=500)
+    details: str = Field("", max_length=10000)
 
 
 @router.post("/api/cards", status_code=201)
@@ -113,14 +118,19 @@ def create_card(
         position=len(col.cards),
     )
     db.add(card)
-    db.commit()
+    try:
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("DB error creating card: %s", exc)
+        raise HTTPException(500, "Database error")
     db.refresh(card)
     return {"id": card.id, "column_id": card.column_id, "title": card.title, "details": card.details, "position": card.position}
 
 
 class CardUpdate(BaseModel):
-    title: str | None = None
-    details: str | None = None
+    title: str | None = Field(None, max_length=500)
+    details: str | None = Field(None, max_length=10000)
     column_id: int | None = None
     position: int | None = None
 
@@ -136,7 +146,7 @@ def update_card(
     if not board:
         raise HTTPException(404, "Board not found")
     card = db.get(Card, card_id)
-    if not card or card.column.board_id != board.id:
+    if not card or card.column is None or card.column.board_id != board.id:
         raise HTTPException(404, "Card not found")
 
     if body.title is not None:
@@ -172,7 +182,12 @@ def update_card(
 
         card.column_id = target_col_id
 
-    db.commit()
+    try:
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("DB error updating card: %s", exc)
+        raise HTTPException(500, "Database error")
     db.refresh(card)
     return {"id": card.id, "column_id": card.column_id, "title": card.title, "details": card.details, "position": card.position}
 
@@ -187,7 +202,7 @@ def delete_card(
     if not board:
         raise HTTPException(404, "Board not found")
     card = db.get(Card, card_id)
-    if not card or card.column.board_id != board.id:
+    if not card or card.column is None or card.column.board_id != board.id:
         raise HTTPException(404, "Card not found")
 
     remaining = sorted(
@@ -198,13 +213,18 @@ def delete_card(
         c.position = i
 
     db.delete(card)
-    db.commit()
+    try:
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("DB error deleting card: %s", exc)
+        raise HTTPException(500, "Database error")
 
 
 # --- Columns ---
 
 class ColumnUpdate(BaseModel):
-    title: str
+    title: str = Field(max_length=200)
 
 
 @router.patch("/api/columns/{column_id}")
@@ -221,5 +241,10 @@ def update_column(
     if not col or col.board_id != board.id:
         raise HTTPException(404, "Column not found")
     col.title = body.title
-    db.commit()
+    try:
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("DB error renaming column: %s", exc)
+        raise HTTPException(500, "Database error")
     return {"id": col.id, "title": col.title, "position": col.position}
