@@ -8,9 +8,26 @@ import {
   useSensor,
   useSensors,
   closestCorners,
+  pointerWithin,
+  type CollisionDetection,
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+
+// pointerWithin checks if the pointer is inside a droppable's bounds, which
+// correctly detects empty columns. closestCorners fails there because the
+// column's corners are at the extremes while adjacent cards' corners are closer.
+const collisionDetection: CollisionDetection = (args) => {
+  const pointerCollisions = pointerWithin(args);
+  if (pointerCollisions.length > 0) {
+    // Prefer card targets over column targets so insertion order is preserved
+    const cardCollisions = pointerCollisions.filter(
+      ({ id }) => !String(id).startsWith("col-")
+    );
+    return cardCollisions.length > 0 ? cardCollisions : pointerCollisions;
+  }
+  return closestCorners(args);
+};
 import { KanbanColumn } from "@/components/KanbanColumn";
 import { KanbanCardPreview } from "@/components/KanbanCardPreview";
 import { createId, initialData, moveCard, type BoardData } from "@/lib/kanban";
@@ -135,7 +152,7 @@ export const KanbanBoard = () => {
 
         <DndContext
           sensors={sensors}
-          collisionDetection={closestCorners}
+          collisionDetection={collisionDetection}
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
         >
