@@ -53,6 +53,10 @@ async def serve_frontend(full_path: str) -> FileResponse | HTMLResponse:
         file_path = STATIC_DIR / full_path
         if file_path.is_file():
             return FileResponse(file_path)
+        # Next.js static export puts each page at <route>/index.html
+        dir_index = file_path / "index.html"
+        if dir_index.is_file():
+            return FileResponse(dir_index)
         index = STATIC_DIR / "index.html"
         if index.exists():
             return FileResponse(index)

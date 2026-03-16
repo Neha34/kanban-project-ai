@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   DndContext,
   DragOverlay,
@@ -13,6 +14,35 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+import { KanbanColumn } from "@/components/KanbanColumn";
+import { KanbanCardPreview } from "@/components/KanbanCardPreview";
+import { moveCard, type BoardData } from "@/lib/kanban";
+
+// API response types
+type ApiCard = { id: number; title: string; details: string; position: number };
+type ApiColumn = { id: number; title: string; position: number; cards: ApiCard[] };
+type ApiBoardResponse = { user_id: number; board_id: number; columns: ApiColumn[] };
+
+// Convert "col-5" → 5, "card-12" → 12
+const numId = (id: string) => parseInt(id.split("-")[1], 10);
+
+function boardFromApi(data: ApiBoardResponse): BoardData {
+  return {
+    columns: data.columns.map((col) => ({
+      id: `col-${col.id}`,
+      title: col.title,
+      cardIds: col.cards.map((c) => `card-${c.id}`),
+    })),
+    cards: Object.fromEntries(
+      data.columns.flatMap((col) =>
+        col.cards.map((c) => [
+          `card-${c.id}`,
+          { id: `card-${c.id}`, title: c.title, details: c.details },
+        ])
+      )
+    ),
+  };
+}
 
 // pointerWithin checks if the pointer is inside a droppable's bounds, which
 // correctly detects empty columns. closestCorners fails there because the
@@ -28,12 +58,12 @@ const collisionDetection: CollisionDetection = (args) => {
   }
   return closestCorners(args);
 };
-import { KanbanColumn } from "@/components/KanbanColumn";
-import { KanbanCardPreview } from "@/components/KanbanCardPreview";
-import { createId, initialData, moveCard, type BoardData } from "@/lib/kanban";
 
 export const KanbanBoard = () => {
-  const [board, setBoard] = useState<BoardData>(() => initialData);
+  const router = useRouter();
+  const [board, setBoard] = useState<BoardData>({ columns: [], cards: {} });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
 
   const sensors = useSensors(
@@ -41,6 +71,24 @@ export const KanbanBoard = () => {
       activationConstraint: { distance: 6 },
     })
   );
+
+  useEffect(() => {
+    fetch("/api/board", { credentials: "include" })
+      .then((r) => {
+        if (r.status === 401) {
+          router.push("/login");
+          return null;
+        }
+        if (!r.ok) throw new Error("Failed to load board");
+        return r.json();
+      })
+      .then((data) => {
+        if (data) setBoard(boardFromApi(data as ApiBoardResponse));
+      })
+      .catch(() => setError("Failed to load board"))
+      .finally(() => setLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const cardsById = useMemo(() => board.cards, [board.cards]);
 
@@ -51,62 +99,116 @@ export const KanbanBoard = () => {
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
     setActiveCardId(null);
+    if (!over || active.id === over.id) return;
 
-    if (!over || active.id === over.id) {
-      return;
+    const activeId = active.id as string;
+    const overId = over.id as string;
+    const newColumns = moveCard(board.columns, activeId, overId);
+    const targetCol = newColumns.find((col) => col.cardIds.includes(activeId));
+
+    setBoard((prev) => ({ ...prev, columns: newColumns }));
+
+    if (targetCol) {
+      fetch(`/api/cards/${numId(activeId)}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          column_id: numId(targetCol.id),
+          position: targetCol.cardIds.indexOf(activeId),
+        }),
+      }).then((r) => {
+        if (r.status === 401) router.push("/login");
+      });
     }
-
-    setBoard((prev) => ({
-      ...prev,
-      columns: moveCard(prev.columns, active.id as string, over.id as string),
-    }));
   };
 
   const handleRenameColumn = (columnId: string, title: string) => {
     setBoard((prev) => ({
       ...prev,
-      columns: prev.columns.map((column) =>
-        column.id === columnId ? { ...column, title } : column
+      columns: prev.columns.map((col) =>
+        col.id === columnId ? { ...col, title } : col
       ),
     }));
+    fetch(`/api/columns/${numId(columnId)}`, {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    }).then((r) => {
+      if (r.status === 401) router.push("/login");
+    });
   };
 
-  const handleAddCard = (columnId: string, title: string, details: string) => {
-    const id = createId("card");
+  const handleAddCard = async (columnId: string, title: string, details: string) => {
+    const r = await fetch("/api/cards", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ column_id: numId(columnId), title, details }),
+    });
+    if (r.status === 401) { router.push("/login"); return; }
+    if (!r.ok) return;
+    const card = await r.json();
+    const fid = `card-${card.id}`;
     setBoard((prev) => ({
       ...prev,
       cards: {
         ...prev.cards,
-        [id]: { id, title, details: details || "No details yet." },
+        [fid]: { id: fid, title: card.title, details: card.details },
       },
-      columns: prev.columns.map((column) =>
-        column.id === columnId
-          ? { ...column, cardIds: [...column.cardIds, id] }
-          : column
+      columns: prev.columns.map((col) =>
+        col.id === columnId
+          ? { ...col, cardIds: [...col.cardIds, fid] }
+          : col
       ),
     }));
   };
 
-  const handleDeleteCard = (columnId: string, cardId: string) => {
-    setBoard((prev) => {
-      return {
-        ...prev,
-        cards: Object.fromEntries(
-          Object.entries(prev.cards).filter(([id]) => id !== cardId)
-        ),
-        columns: prev.columns.map((column) =>
-          column.id === columnId
-            ? {
-                ...column,
-                cardIds: column.cardIds.filter((id) => id !== cardId),
-              }
-            : column
-        ),
-      };
+  const handleDeleteCard = async (columnId: string, cardId: string) => {
+    const r = await fetch(`/api/cards/${numId(cardId)}`, {
+      method: "DELETE",
+      credentials: "include",
     });
+    if (r.status === 401) { router.push("/login"); return; }
+    if (!r.ok) return;
+    setBoard((prev) => ({
+      ...prev,
+      cards: Object.fromEntries(
+        Object.entries(prev.cards).filter(([id]) => id !== cardId)
+      ),
+      columns: prev.columns.map((col) =>
+        col.id === columnId
+          ? { ...col, cardIds: col.cardIds.filter((id) => id !== cardId) }
+          : col
+      ),
+    }));
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/logout", { method: "POST", credentials: "include" });
+    router.push("/login");
   };
 
   const activeCard = activeCardId ? cardsById[activeCardId] : null;
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <p className="text-xs font-semibold uppercase tracking-[0.35em] text-[var(--gray-text)]">
+          Loading...
+        </p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <p className="text-sm text-red-500">{error}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="relative overflow-hidden">
@@ -128,13 +230,22 @@ export const KanbanBoard = () => {
                 and capture quick notes without getting buried in settings.
               </p>
             </div>
-            <div className="rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] px-5 py-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.25em] text-[var(--gray-text)]">
-                Focus
-              </p>
-              <p className="mt-2 text-lg font-semibold text-[var(--primary-blue)]">
-                One board. Five columns. Zero clutter.
-              </p>
+            <div className="flex flex-col items-end gap-4">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="rounded-full border border-[var(--stroke)] px-4 py-2 text-xs font-semibold uppercase tracking-[0.2em] text-[var(--gray-text)] transition hover:border-[var(--navy-dark)] hover:text-[var(--navy-dark)]"
+              >
+                Sign out
+              </button>
+              <div className="rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] px-5 py-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.25em] text-[var(--gray-text)]">
+                  Focus
+                </p>
+                <p className="mt-2 text-lg font-semibold text-[var(--primary-blue)]">
+                  One board. Five columns. Zero clutter.
+                </p>
+              </div>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-4">
