@@ -193,6 +193,25 @@ def test_cannot_delete_another_users_card(client):
     assert r.status_code == 404
 
 
+# --- Register ---
+
+def test_register_new_user(client):
+    r = client.post("/api/register", json={"username": "newuser", "password": "pass123"})
+    assert r.status_code == 201
+    assert "session_token" in client.cookies
+
+
+def test_register_duplicate_username(client):
+    r = client.post("/api/register", json={"username": "user", "password": "anything"})
+    assert r.status_code == 409
+
+
+def test_registered_user_gets_own_board(client):
+    client.post("/api/register", json={"username": "alice", "password": "pass"})
+    board = client.get("/api/board").json()
+    assert len(board["columns"]) == 5
+
+
 # --- Columns ---
 
 def test_rename_column(client):

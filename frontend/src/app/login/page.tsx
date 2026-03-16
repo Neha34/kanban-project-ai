@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 export default function LoginPage() {
   const router = useRouter();
+  const [mode, setMode] = useState<"signin" | "register">("signin");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -15,7 +16,8 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const r = await fetch("/api/login", {
+      const endpoint = mode === "signin" ? "/api/login" : "/api/register";
+      const r = await fetch(endpoint, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -24,11 +26,21 @@ export default function LoginPage() {
       if (r.ok) {
         router.push("/");
       } else {
-        setError("Invalid credentials");
+        const data = await r.json().catch(() => ({}));
+        setError(
+          mode === "signin"
+            ? "Invalid credentials"
+            : data.detail ?? "Could not create account"
+        );
       }
     } finally {
       setLoading(false);
     }
+  };
+
+  const switchMode = () => {
+    setMode((m) => (m === "signin" ? "register" : "signin"));
+    setError(null);
   };
 
   return (
@@ -41,7 +53,32 @@ export default function LoginPage() {
           Kanban Studio
         </h1>
 
-        <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-4">
+        <div className="mt-6 flex rounded-full border border-[var(--stroke)] p-1 text-xs font-semibold uppercase tracking-[0.2em]">
+          <button
+            type="button"
+            onClick={() => { setMode("signin"); setError(null); }}
+            className={`flex-1 rounded-full py-2 transition ${
+              mode === "signin"
+                ? "bg-[var(--navy-dark)] text-white"
+                : "text-[var(--gray-text)] hover:text-[var(--navy-dark)]"
+            }`}
+          >
+            Sign in
+          </button>
+          <button
+            type="button"
+            onClick={() => { setMode("register"); setError(null); }}
+            className={`flex-1 rounded-full py-2 transition ${
+              mode === "register"
+                ? "bg-[var(--navy-dark)] text-white"
+                : "text-[var(--gray-text)] hover:text-[var(--navy-dark)]"
+            }`}
+          >
+            Create account
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
           <input
             type="text"
             value={username}
@@ -57,7 +94,7 @@ export default function LoginPage() {
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Password"
             required
-            autoComplete="current-password"
+            autoComplete={mode === "signin" ? "current-password" : "new-password"}
             className="w-full rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--navy-dark)] outline-none placeholder:text-[var(--gray-text)] focus:border-[var(--primary-blue)]"
           />
 
@@ -70,7 +107,9 @@ export default function LoginPage() {
             disabled={loading}
             className="mt-2 rounded-full bg-[var(--secondary-purple)] px-6 py-3 text-xs font-semibold uppercase tracking-[0.2em] text-white transition hover:opacity-90 disabled:opacity-50"
           >
-            {loading ? "Signing in..." : "Sign in"}
+            {loading
+              ? mode === "signin" ? "Signing in..." : "Creating account..."
+              : mode === "signin" ? "Sign in" : "Create account"}
           </button>
         </form>
       </div>

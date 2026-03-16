@@ -41,6 +41,20 @@ def login(body: LoginRequest, response: Response, db: Session = Depends(get_db))
     return {"ok": True}
 
 
+@router.post("/api/register", status_code=201)
+def register(body: LoginRequest, response: Response, db: Session = Depends(get_db)):
+    if db.query(User).filter_by(username=body.username).first():
+        raise HTTPException(status_code=409, detail="Username already taken")
+    user = User(username=body.username, password=body.password)
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    token = secrets.token_hex(32)
+    _sessions[token] = user.id
+    response.set_cookie("session_token", token, httponly=True, samesite="lax")
+    return {"ok": True}
+
+
 @router.post("/api/logout")
 def logout(response: Response, session_token: str | None = Cookie(default=None)):
     if session_token and session_token in _sessions:
