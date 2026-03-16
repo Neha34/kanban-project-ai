@@ -1,20 +1,42 @@
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.orm import Session
+
+from .auth import router as auth_router
+from .board import router as board_router
+from .database import create_tables, engine
+from .models import User
 
 STATIC_DIR = Path(__file__).parent / "static" / "frontend"
 
-app = FastAPI(title="PM MVP Backend")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    create_tables()
+    with Session(engine) as db:
+        if not db.query(User).filter_by(username="user").first():
+            db.add(User(username="user", password="password"))
+            db.commit()
+    yield
+
+
+app = FastAPI(title="PM MVP Backend", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
+    allow_credentials=True,
 )
+
+app.include_router(auth_router)
+app.include_router(board_router)
 
 if (STATIC_DIR / "_next").exists():
     app.mount("/_next", StaticFiles(directory=STATIC_DIR / "_next"), name="next-assets")
