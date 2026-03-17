@@ -7,9 +7,10 @@ A personal Kanban board with an AI assistant that can read your board, answer qu
 ## What you get
 
 - A Trello-style board with 5 columns and draggable cards
-- Rename columns, add cards, move cards, delete cards
-- Everything is saved — your board persists between sessions
-- Multiple user accounts, each with their own private board
+- Rename columns, add cards, move cards, edit cards, delete cards
+- Create multiple boards and switch between them with the board dropdown
+- Everything is saved — your boards persist between sessions
+- Multiple user accounts, each with their own private boards
 - AI chat sidebar powered by OpenRouter — ask the AI to explain your board, create tasks, move cards, or reorganise your work
 
 ---
@@ -152,12 +153,20 @@ A default account is already created for you:
 
 You can also create your own account by clicking **Create one** below the sign-in form.
 
+### Managing boards
+
+- **Switch boards** — click the board dropdown in the header to see all your boards and switch between them
+- **Create a board** — open the board dropdown and fill in the "New board" form at the bottom
+- **Rename a board** — click the board name in the top-left of the header to edit it inline
+- **Delete a board** — open the board dropdown, hover over a board, and click the × that appears (you must have at least two boards to delete one)
+
 ### The Kanban board
 
 - **Rename a column** — click on the column title and type a new name
 - **Add a card** — click **+ Add a card** at the bottom of any column
-- **Move a card** — click and drag it to another column or position
-- **Delete a card** — hover over a card and click the × button that appears
+- **Move a card** — click and drag anywhere on the card to move it to another column or position
+- **Edit a card** — hover over a card and click **Edit** to update its title or details
+- **Delete a card** — hover over a card and click **Delete**
 
 ### The AI chat sidebar
 

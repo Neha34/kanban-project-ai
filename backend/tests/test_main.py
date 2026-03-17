@@ -103,6 +103,97 @@ def test_get_board_idempotent(client):
     assert len(b1["columns"]) == len(b2["columns"])
 
 
+def test_board_has_name(client):
+    _login(client)
+    r = client.get("/api/board")
+    assert r.status_code == 200
+    board = r.json()
+    assert "name" in board
+    assert isinstance(board["name"], str)
+
+
+# --- Multi-board ---
+
+def test_list_boards_returns_list(client):
+    _login(client)
+    client.get("/api/board")  # create default board
+    r = client.get("/api/boards")
+    assert r.status_code == 200
+    boards = r.json()
+    assert isinstance(boards, list)
+    assert len(boards) >= 1
+    assert "id" in boards[0]
+    assert "name" in boards[0]
+
+
+def test_create_new_board(client):
+    _login(client)
+    r = client.post("/api/boards", json={"name": "Sprint 2"})
+    assert r.status_code == 201
+    board = r.json()
+    assert board["name"] == "Sprint 2"
+    assert "id" in board
+
+
+def test_multiple_boards_per_user(client):
+    _login(client)
+    client.get("/api/board")  # create default
+    r1 = client.post("/api/boards", json={"name": "Board A"})
+    r2 = client.post("/api/boards", json={"name": "Board B"})
+    assert r1.status_code == 201
+    assert r2.status_code == 201
+
+    boards = client.get("/api/boards").json()
+    names = [b["name"] for b in boards]
+    assert "Board A" in names
+    assert "Board B" in names
+
+
+def test_switch_to_specific_board(client):
+    _login(client)
+    r = client.post("/api/boards", json={"name": "Second Board"})
+    board_id = r.json()["id"]
+
+    r2 = client.get(f"/api/board?board_id={board_id}")
+    assert r2.status_code == 200
+    assert r2.json()["board_id"] == board_id
+    assert r2.json()["name"] == "Second Board"
+
+
+def test_rename_board(client):
+    _login(client)
+    b = client.get("/api/board").json()
+    board_id = b["board_id"]
+
+    r = client.patch(f"/api/boards/{board_id}", json={"name": "Renamed Board"})
+    assert r.status_code == 200
+    assert r.json()["name"] == "Renamed Board"
+
+
+def test_delete_board(client):
+    _login(client)
+    r = client.post("/api/boards", json={"name": "Temp Board"})
+    board_id = r.json()["id"]
+
+    r2 = client.delete(f"/api/boards/{board_id}")
+    assert r2.status_code == 204
+
+    boards = client.get("/api/boards").json()
+    assert not any(b["id"] == board_id for b in boards)
+
+
+def test_cannot_access_other_users_board(client):
+    _login(client, "user", "password")
+    board = client.get("/api/board").json()
+    board_id = board["board_id"]
+
+    client.post("/api/logout")
+    _login(client, "other", "otherpass")
+
+    r = client.get(f"/api/board?board_id={board_id}")
+    assert r.status_code == 404
+
+
 # --- Cards ---
 
 def test_create_card(client):
@@ -178,7 +269,6 @@ def test_users_cannot_see_each_others_boards(client):
     _login(client, "user", "password")
     board_user = client.get("/api/board").json()
 
-    # Log in as other user (new client shares cookies so we need fresh login)
     client.post("/api/logout")
     _login(client, "other", "otherpass")
     board_other = client.get("/api/board").json()

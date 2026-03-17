@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -30,6 +30,7 @@ def _serialize_board(board: Board) -> dict:
     return {
         "user_id": board.user_id,
         "board_id": board.id,
+        "name": board.name,
         "columns": [
             {
                 "id": col.id,
@@ -50,12 +51,8 @@ def _serialize_board(board: Board) -> dict:
     }
 
 
-def _get_or_create_board(user: User, db: Session) -> Board:
-    board = db.query(Board).filter_by(user_id=user.id).first()
-    if board:
-        return board
-
-    board = Board(user_id=user.id)
+def _create_board(user: User, db: Session, name: str = "My Board") -> Board:
+    board = Board(user_id=user.id, name=name)
     db.add(board)
     db.flush()
 
@@ -81,14 +78,95 @@ def _get_or_create_board(user: User, db: Session) -> Board:
     return board
 
 
+def _get_or_create_first_board(user: User, db: Session) -> Board:
+    board = db.query(Board).filter_by(user_id=user.id).first()
+    if board:
+        return board
+    return _create_board(user, db)
+
+
 def _renumber(cards: list[Card]) -> None:
     for i, card in enumerate(sorted(cards, key=lambda c: c.position)):
         card.position = i
 
 
+# --- Board management ---
+
+@router.get("/api/boards")
+def list_boards(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    boards = db.query(Board).filter_by(user_id=user.id).order_by(Board.id).all()
+    return [{"id": b.id, "name": b.name} for b in boards]
+
+
+class BoardCreate(BaseModel):
+    name: str = Field(default="New Board", max_length=200)
+
+
+@router.post("/api/boards", status_code=201)
+def create_board(
+    body: BoardCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    board = _create_board(user, db, name=body.name)
+    return {"id": board.id, "name": board.name}
+
+
+class BoardUpdate(BaseModel):
+    name: str = Field(max_length=200)
+
+
+@router.patch("/api/boards/{board_id}")
+def rename_board(
+    board_id: int,
+    body: BoardUpdate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    board = db.get(Board, board_id)
+    if not board or board.user_id != user.id:
+        raise HTTPException(404, "Board not found")
+    board.name = body.name
+    try:
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("DB error renaming board: %s", exc)
+        raise HTTPException(500, "Database error")
+    return {"id": board.id, "name": board.name}
+
+
+@router.delete("/api/boards/{board_id}", status_code=204)
+def delete_board(
+    board_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    board = db.get(Board, board_id)
+    if not board or board.user_id != user.id:
+        raise HTTPException(404, "Board not found")
+    db.delete(board)
+    try:
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("DB error deleting board: %s", exc)
+        raise HTTPException(500, "Database error")
+
+
 @router.get("/api/board")
-def get_board(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return _serialize_board(_get_or_create_board(user, db))
+def get_board(
+    board_id: int | None = Query(default=None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if board_id is not None:
+        board = db.get(Board, board_id)
+        if not board or board.user_id != user.id:
+            raise HTTPException(404, "Board not found")
+    else:
+        board = _get_or_create_first_board(user, db)
+    return _serialize_board(board)
 
 
 # --- Cards ---
@@ -105,11 +183,8 @@ def create_card(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    board = db.query(Board).filter_by(user_id=user.id).first()
-    if not board:
-        raise HTTPException(404, "Board not found")
     col = db.get(Column, body.column_id)
-    if not col or col.board_id != board.id:
+    if not col or col.board.user_id != user.id:
         raise HTTPException(404, "Column not found")
     card = Card(
         column_id=col.id,
@@ -142,11 +217,8 @@ def update_card(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    board = db.query(Board).filter_by(user_id=user.id).first()
-    if not board:
-        raise HTTPException(404, "Board not found")
     card = db.get(Card, card_id)
-    if not card or card.column is None or card.column.board_id != board.id:
+    if not card or card.column is None or card.column.board.user_id != user.id:
         raise HTTPException(404, "Card not found")
 
     if body.title is not None:
@@ -157,7 +229,7 @@ def update_card(
     if body.column_id is not None or body.position is not None:
         target_col_id = body.column_id if body.column_id is not None else card.column_id
         target_col = db.get(Column, target_col_id)
-        if not target_col or target_col.board_id != board.id:
+        if not target_col or target_col.board.user_id != user.id:
             raise HTTPException(404, "Column not found")
 
         # Remove card from its current column list
@@ -198,11 +270,8 @@ def delete_card(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    board = db.query(Board).filter_by(user_id=user.id).first()
-    if not board:
-        raise HTTPException(404, "Board not found")
     card = db.get(Card, card_id)
-    if not card or card.column is None or card.column.board_id != board.id:
+    if not card or card.column is None or card.column.board.user_id != user.id:
         raise HTTPException(404, "Card not found")
 
     remaining = sorted(
@@ -234,11 +303,8 @@ def update_column(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    board = db.query(Board).filter_by(user_id=user.id).first()
-    if not board:
-        raise HTTPException(404, "Board not found")
     col = db.get(Column, column_id)
-    if not col or col.board_id != board.id:
+    if not col or col.board.user_id != user.id:
         raise HTTPException(404, "Column not found")
     col.title = body.title
     try:

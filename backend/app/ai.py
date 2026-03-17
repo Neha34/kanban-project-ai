@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from .auth import get_current_user
-from .board import _get_or_create_board, _serialize_board
+from .board import _get_or_create_first_board, _serialize_board
 from .database import get_db
 from .models import Card, Column, User
 from .ratelimit import ai_chat_limiter
@@ -250,7 +250,7 @@ async def ai_chat(
     if not ai_chat_limiter.is_allowed(str(user.id)):
         raise HTTPException(status_code=429, detail="Too many AI requests. Please wait a moment.")
 
-    board = _get_or_create_board(user, db)
+    board = _get_or_create_first_board(user, db)
     board_json = json.dumps(_serialize_board(board), indent=2)
 
     # Resolve or create conversation, enforcing ownership and TTL

@@ -174,3 +174,9 @@ cython_debug/
 
 .DS_Store
 
+# Generated frontend build (served by FastAPI in production)
+backend/app/static/
+
+# Claude Code session files
+.claude/
+

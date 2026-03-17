@@ -11,6 +11,7 @@ vi.mock("next/navigation", () => ({
 const sampleBoard = {
   user_id: 1,
   board_id: 1,
+  name: "My Board",
   columns: [
     {
       id: 1,
@@ -28,10 +29,18 @@ const sampleBoard = {
   ],
 };
 
+const sampleBoardList = [{ id: 1, name: "My Board" }];
+
 const mockFetch = vi.fn();
 
 const ok = (data: unknown, status = 200) =>
   Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(data) });
+
+// Sets up mocks for the two initial fetches: /api/boards then /api/board
+const setupBoardMocks = () => {
+  mockFetch.mockReturnValueOnce(ok(sampleBoardList));   // GET /api/boards
+  mockFetch.mockReturnValueOnce(ok(sampleBoard));        // GET /api/board
+};
 
 beforeEach(() => {
   vi.stubGlobal("fetch", mockFetch);
@@ -45,7 +54,7 @@ afterEach(() => {
 
 describe("KanbanBoard", () => {
   it("shows loading then renders five columns from API", async () => {
-    mockFetch.mockReturnValueOnce(ok(sampleBoard));
+    setupBoardMocks();
     render(<KanbanBoard />);
     expect(screen.getByText(/loading/i)).toBeInTheDocument();
     await waitFor(() =>
@@ -53,13 +62,14 @@ describe("KanbanBoard", () => {
     );
   });
 
-  it("redirects to /login on 401", async () => {
+  it("redirects to /login on 401 from /api/boards", async () => {
     mockFetch.mockReturnValueOnce(ok({}, 401));
     render(<KanbanBoard />);
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/login"));
   });
 
   it("shows error message when board fetch fails", async () => {
+    mockFetch.mockReturnValueOnce(ok(sampleBoardList));
     mockFetch.mockRejectedValueOnce(new Error("network error"));
     render(<KanbanBoard />);
     await waitFor(() =>
@@ -68,7 +78,7 @@ describe("KanbanBoard", () => {
   });
 
   it("renames a column and calls PATCH /api/columns/:id", async () => {
-    mockFetch.mockReturnValueOnce(ok(sampleBoard));
+    setupBoardMocks();
     mockFetch.mockReturnValue(ok({ id: 1, title: "New Name", position: 0 }));
     render(<KanbanBoard />);
     await waitFor(() => screen.getAllByTestId(/column-/i));
@@ -88,7 +98,7 @@ describe("KanbanBoard", () => {
   });
 
   it("adds a card via POST /api/cards and shows it", async () => {
-    mockFetch.mockReturnValueOnce(ok(sampleBoard));
+    setupBoardMocks();
     mockFetch.mockReturnValueOnce(
       ok({ id: 99, column_id: 1, title: "New card", details: "Notes", position: 2 }, 201)
     );
@@ -111,7 +121,7 @@ describe("KanbanBoard", () => {
   });
 
   it("deletes a card via DELETE /api/cards/:id and removes it from UI", async () => {
-    mockFetch.mockReturnValueOnce(ok(sampleBoard));
+    setupBoardMocks();
     mockFetch.mockReturnValueOnce(Promise.resolve({ ok: true, status: 204, json: () => Promise.resolve(null) }));
     render(<KanbanBoard />);
     await waitFor(() => screen.getByText("Card One"));
@@ -125,6 +135,47 @@ describe("KanbanBoard", () => {
     expect(mockFetch).toHaveBeenCalledWith(
       expect.stringMatching(/\/api\/cards\/\d+/),
       expect.objectContaining({ method: "DELETE" })
+    );
+  });
+
+  it("opens edit modal when edit button is clicked", async () => {
+    setupBoardMocks();
+    render(<KanbanBoard />);
+    await waitFor(() => screen.getByText("Card One"));
+
+    const editBtn = screen.getByRole("button", { name: /edit card one/i });
+    await userEvent.click(editBtn);
+
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: /edit card/i })).toBeInTheDocument()
+    );
+    expect(screen.getByDisplayValue("Card One")).toBeInTheDocument();
+  });
+
+  it("saves card edits via PATCH /api/cards/:id", async () => {
+    setupBoardMocks();
+    mockFetch.mockReturnValueOnce(
+      ok({ id: 1, column_id: 1, title: "Updated Title", details: "Updated details", position: 0 })
+    );
+    render(<KanbanBoard />);
+    await waitFor(() => screen.getByText("Card One"));
+
+    const editBtn = screen.getByRole("button", { name: /edit card one/i });
+    await userEvent.click(editBtn);
+
+    await waitFor(() => screen.getByRole("heading", { name: /edit card/i }));
+
+    const titleInput = screen.getByDisplayValue("Card One");
+    await userEvent.clear(titleInput);
+    await userEvent.type(titleInput, "Updated Title");
+
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringMatching(/\/api\/cards\/\d+/),
+        expect.objectContaining({ method: "PATCH" })
+      )
     );
   });
 });

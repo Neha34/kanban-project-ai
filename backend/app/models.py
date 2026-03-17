@@ -16,7 +16,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(unique=True)
     password: Mapped[str] = mapped_column()
-    board: Mapped["Board | None"] = relationship(
+    boards: Mapped[list["Board"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
 
@@ -26,9 +26,10 @@ class Board(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), unique=True
+        ForeignKey("users.id", ondelete="CASCADE")
     )
-    user: Mapped["User"] = relationship(back_populates="board")
+    name: Mapped[str] = mapped_column(default="My Board")
+    user: Mapped["User"] = relationship(back_populates="boards")
     columns: Mapped[list["Column"]] = relationship(
         back_populates="board",
         cascade="all, delete-orphan",
